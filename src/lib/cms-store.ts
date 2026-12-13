@@ -1,10 +1,12 @@
 import { essays as initialEssays, Essay } from "./essays";
-import { formatDocumentDownloadUrl, slugify, formatEssayDate } from "./url-utils";
+import { formatDocumentDownloadUrl, slugify, formatEssayDate, getEssayYear, sortEssaysNewestFirst } from "./url-utils";
 
 function sanitizeEssay(essay: Essay): Essay {
+  const resolvedYear = getEssayYear(essay);
   return {
     ...essay,
-    month: formatEssayDate(essay.month, essay.year)
+    year: resolvedYear,
+    month: formatEssayDate(essay.month, resolvedYear)
   };
 }
 import { db } from "./firebase";
@@ -288,9 +290,9 @@ const cachedInitialData = loadCachedCMSData();
 
 let inMemoryData: CMSData = (cachedInitialData ? {
   ...cachedInitialData,
-  essays: (cachedInitialData.essays || []).map(sanitizeEssay)
+  essays: sortEssaysNewestFirst((cachedInitialData.essays || []).map(sanitizeEssay))
 } : null) || {
-  essays: initialEssays.map(sanitizeEssay),
+  essays: sortEssaysNewestFirst(initialEssays.map(sanitizeEssay)),
   insights: initialInsights,
   dispatches: initialDispatches,
   pressReleases: initialPressReleases,
@@ -304,6 +306,11 @@ let inMemoryData: CMSData = (cachedInitialData ? {
 
 let isInitializingPromise: Promise<CMSData> | null = null;
 let isRealtimeListenerAttached = false;
+let hasLoadedEssays = false;
+
+export function hasCMSEssaysLoaded(): boolean {
+  return hasLoadedEssays;
+}
 
 function notifyCMSListeners() {
   saveCachedCMSData(inMemoryData);
@@ -323,40 +330,55 @@ export async function initCMSStore(): Promise<CMSData> {
       // Setup Realtime Listeners once
       setupRealtimeListeners();
 
-      // Fetch Essays
-      const essaysSnap = await getDocs(collection(db, "essays"));
-      let fetchedEssays: Essay[] = [];
-      if (!essaysSnap.empty) {
-        fetchedEssays = essaysSnap.docs.map(docSnap => sanitizeEssay(docSnap.data() as Essay));
-      } else {
-        console.log("Firestore essays collection is empty. Migrating initial essays to backend...");
-        for (const essay of initialEssays) {
-          const sEssay = sanitizeEssay(essay);
-          await setDoc(doc(db, "essays", essay.slug), sEssay);
+      // Fetch all collections in parallel, and notify essay listeners as soon as essays arrive
+      const essaysPromise = getDocs(collection(db, "essays")).then(async (essaysSnap) => {
+        let fetchedEssays: Essay[] = [];
+        if (!essaysSnap.empty) {
+          fetchedEssays = sortEssaysNewestFirst(
+            essaysSnap.docs.map(docSnap => sanitizeEssay(docSnap.data() as Essay))
+          );
+        } else {
+          console.log("Firestore essays collection is empty. Migrating initial essays to backend...");
+          for (const essay of initialEssays) {
+            const sEssay = sanitizeEssay(essay);
+            await setDoc(doc(db, "essays", essay.slug), sEssay);
+          }
+          fetchedEssays = sortEssaysNewestFirst(initialEssays.map(sanitizeEssay));
         }
-        fetchedEssays = initialEssays.map(sanitizeEssay);
-      }
+        inMemoryData.essays = fetchedEssays;
+        hasLoadedEssays = true;
+        notifyCMSListeners();
+        return fetchedEssays;
+      });
 
-      // Fetch Insights from 'insights' collection
-      const insightsSnap = await getDocs(collection(db, "insights"));
-      let fetchedInsights: DispatchPost[] = [];
-      if (!insightsSnap.empty) {
-        fetchedInsights = insightsSnap.docs.map(docSnap => docSnap.data() as DispatchPost);
-      } else {
-        fetchedInsights = [];
-      }
+      const [
+        fetchedEssays,
+        insightsSnap,
+        pressReleasesSnap,
+        inquiriesSnap,
+        subscribersSnap,
+        adminUsersSnap,
+        settingsSnap,
+        commentsSnap
+      ] = await Promise.all([
+        essaysPromise,
+        getDocs(collection(db, "insights")),
+        getDocs(collection(db, "press_releases")),
+        getDocs(collection(db, "inquiries")),
+        getDocs(collection(db, "subscribers")),
+        getDocs(collection(db, "admin_users")),
+        getDoc(doc(db, "settings", "global")),
+        getDocs(collection(db, "essay_comments"))
+      ]);
 
-      // Fetch Press Releases from 'press_releases' collection
-      const pressReleasesSnap = await getDocs(collection(db, "press_releases"));
-      let fetchedPressReleases: PressReleaseItem[] = [];
-      if (!pressReleasesSnap.empty) {
-        fetchedPressReleases = pressReleasesSnap.docs.map(docSnap => docSnap.data() as PressReleaseItem);
-      } else {
-        fetchedPressReleases = [];
-      }
+      const fetchedInsights: DispatchPost[] = !insightsSnap.empty
+        ? insightsSnap.docs.map(docSnap => docSnap.data() as DispatchPost)
+        : [];
 
-      // Fetch Inquiries
-      const inquiriesSnap = await getDocs(collection(db, "inquiries"));
+      const fetchedPressReleases: PressReleaseItem[] = !pressReleasesSnap.empty
+        ? pressReleasesSnap.docs.map(docSnap => docSnap.data() as PressReleaseItem)
+        : [];
+
       let fetchedInquiries: PressInquiryItem[] = [];
       if (!inquiriesSnap.empty) {
         fetchedInquiries = inquiriesSnap.docs.map(docSnap => docSnap.data() as PressInquiryItem);
@@ -367,10 +389,8 @@ export async function initCMSStore(): Promise<CMSData> {
         fetchedInquiries = [...initialInquiries];
       }
 
-      // Fetch Subscribers
-      const subscribersSnap = await getDocs(collection(db, "subscribers"));
       let fetchedSubscribers: SubscriberItem[] = [];
-      let fetchedNewsletters: NewsletterItem[] = [];
+      const fetchedNewsletters: NewsletterItem[] = [];
       if (!subscribersSnap.empty) {
         fetchedSubscribers = subscribersSnap.docs.map(docSnap => docSnap.data() as SubscriberItem);
         inMemoryData.newsletters = fetchedNewsletters;
@@ -381,8 +401,6 @@ export async function initCMSStore(): Promise<CMSData> {
         fetchedSubscribers = [...initialSubscribers];
       }
 
-      // Fetch Admin Users
-      const adminUsersSnap = await getDocs(collection(db, "admin_users"));
       let fetchedAdminUsers: AdminUser[] = [];
       if (!adminUsersSnap.empty) {
         fetchedAdminUsers = adminUsersSnap.docs.map(docSnap => docSnap.data() as AdminUser);
@@ -393,9 +411,7 @@ export async function initCMSStore(): Promise<CMSData> {
         fetchedAdminUsers = [...initialAdminUsers];
       }
 
-      // Fetch Settings
       const settingsRef = doc(db, "settings", "global");
-      const settingsSnap = await getDoc(settingsRef);
       let fetchedSettings: CMSSettings = initialSettings;
       if (settingsSnap.exists()) {
         fetchedSettings = { ...initialSettings, ...settingsSnap.data() } as CMSSettings;
@@ -403,8 +419,6 @@ export async function initCMSStore(): Promise<CMSData> {
         await setDoc(settingsRef, initialSettings);
       }
 
-      // Fetch Essay Comments
-      const commentsSnap = await getDocs(collection(db, "essay_comments"));
       let fetchedComments: EssayComment[] = [];
       if (!commentsSnap.empty) {
         fetchedComments = commentsSnap.docs.map(docSnap => docSnap.data() as EssayComment);
@@ -424,10 +438,13 @@ export async function initCMSStore(): Promise<CMSData> {
         comments: fetchedComments
       };
 
+      hasLoadedEssays = true;
       notifyCMSListeners();
       return inMemoryData;
     } catch (err) {
       console.error("Error connecting to Firestore backend during CMS init:", err);
+      hasLoadedEssays = true;
+      notifyCMSListeners();
       return inMemoryData;
     }
   })();
@@ -443,7 +460,10 @@ function setupRealtimeListeners() {
   try {
     onSnapshot(collection(db, "essays"), (snap) => {
       if (!snap.empty) {
-        inMemoryData.essays = snap.docs.map(d => sanitizeEssay(d.data() as Essay));
+        inMemoryData.essays = sortEssaysNewestFirst(
+          snap.docs.map(d => sanitizeEssay(d.data() as Essay))
+        );
+        hasLoadedEssays = true;
         notifyCMSListeners();
       }
     }, (err) => console.error("Realtime essays sync error:", err));
@@ -575,6 +595,7 @@ export async function saveEssay(essay: Essay): Promise<void> {
     } else {
       inMemoryData.essays.unshift(cleanDoc);
     }
+    inMemoryData.essays = sortEssaysNewestFirst(inMemoryData.essays);
     notifyCMSListeners();
   } catch (err) {
     console.error("Backend save failure for essay:", err);

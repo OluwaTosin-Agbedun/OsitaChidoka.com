@@ -18,6 +18,8 @@ export type Essay = {
   institution?: string;
   location?: string;
   featured?: boolean;
+  publishedAt?: string;
+  createdAt?: string;
 };
 
 export const essays: Essay[] = [

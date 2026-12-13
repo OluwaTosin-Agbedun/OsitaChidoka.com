@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Essay } from "../lib/essays";
-import { safeSortTime, formatEssayDate } from "../lib/url-utils";
+import { formatEssayDate, getEssayYear, sortEssaysNewestFirst } from "../lib/url-utils";
 
 interface ArchiveProps {
   initialEssays: Essay[];
@@ -31,17 +31,18 @@ export function Archive({ initialEssays, initialSearch = "" }: ArchiveProps) {
     });
   }, [initialEssays, selectedCategory, search]);
 
-  // Group by year
+  // Group by year (using explicit year in date text when available, falling back to essay.year)
   const groupedByYear = useMemo(() => {
     const groups: { [year: number]: Essay[] } = {};
     filtered.forEach((essay) => {
-      if (!groups[essay.year]) groups[essay.year] = [];
-      groups[essay.year].push(essay);
+      const groupYear = getEssayYear(essay);
+      if (!groups[groupYear]) groups[groupYear] = [];
+      groups[groupYear].push(essay);
     });
     return Object.entries(groups)
-      .map(([year, list]) => ({ 
-        year: Number(year), 
-        list: list.sort((a, b) => safeSortTime(b.month) - safeSortTime(a.month)) 
+      .map(([year, list]) => ({
+        year: Number(year),
+        list: sortEssaysNewestFirst(list),
       }))
       .sort((a, b) => b.year - a.year);
   }, [filtered]);

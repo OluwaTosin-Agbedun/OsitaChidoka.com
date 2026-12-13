@@ -11,7 +11,10 @@
         "category": { "type": "string", "description": "Topic or category tag" },
         "readingTime": { "type": "string", "description": "Estimated reading duration" },
         "content": { "type": "array", "description": "Paragraphs of content" },
-        "featured": { "type": "boolean", "description": "Whether this essay is featured on the homepage" }
+        "featured": { "type": "boolean", "description": "Whether this essay is featured on the homepage" },
+        "month": { "type": "string", "description": "Display date or month/year string" },
+        "year": { "type": "number", "description": "Publication year for archive grouping" },
+        "publishedAt": { "type": "string", "description": "ISO publication timestamp for chronological sorting" }
       }
     },
     "dispatches": {

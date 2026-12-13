@@ -8,7 +8,7 @@ import { collection, getDocs } from "firebase/firestore";
 
 import { Essay } from "../lib/essays";
 import { compressImageToBase64 } from "../lib/image-utils";
-import { formatDocumentDownloadUrl, formatEssayDate } from "../lib/url-utils";
+import { formatDocumentDownloadUrl, formatEssayDate, formatDatePickerValue, formatCleanEssayDateFromIso, parseFlexibleDate, getEssayYear } from "../lib/url-utils";
 
 type CmsAuthPhase =
   | "checking"
@@ -469,9 +469,19 @@ export function AdminPage() {
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/(^-|-$)+/g, "");
 
-    const essayYear = Number(editingEssay.year) || new Date().getFullYear();
-    const rawMonth = editingEssay.month || new Date().toLocaleDateString("en-US", { month: "long", year: "numeric" });
-    const formattedMonth = formatEssayDate(rawMonth, essayYear);
+    const rawYear = Number(editingEssay.year) || new Date().getFullYear();
+    const rawMonth =
+      editingEssay.month?.trim() ||
+      new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    const essayYear = getEssayYear({ month: rawMonth, year: rawYear });
+    const parsedInputDate = parseFlexibleDate(rawMonth, essayYear);
+    // Normalize numeric slash/dash dates (like 04/12/2026) and ordinal suffixes (like 4th December 2026) on save
+    const isNumericDate = /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}$/.test(rawMonth);
+    const cleanedDisplay = isNumericDate && parsedInputDate
+      ? parsedInputDate.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })
+      : rawMonth.replace(/\b(\d{1,2})(st|nd|rd|th)\b/gi, "$1");
+    const formattedMonth = formatEssayDate(cleanedDisplay, essayYear);
+    const publishedAt = editingEssay.publishedAt || (parsedInputDate ? parsedInputDate.toISOString() : new Date().toISOString());
 
     const newEssay: Essay = {
       slug,
@@ -493,6 +503,8 @@ export function AdminPage() {
       institution: editingEssay.institution || "",
       location: editingEssay.location || "",
       featured: Boolean(editingEssay.featured),
+      publishedAt,
+      createdAt: editingEssay.createdAt || new Date().toISOString(),
     };
 
     try {
@@ -1119,8 +1131,11 @@ export function AdminPage() {
               <button
                 className="gold-button"
                 onClick={() => {
+                  const now = new Date();
                   setEditingEssay({
-                    year: new Date().getFullYear(),
+                    year: now.getFullYear(),
+                    month: now.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }),
+                    publishedAt: now.toISOString(),
                     category: "POLITICS",
                     views: 0,
                     downloads: 0,
@@ -2140,21 +2155,41 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label style={{ display: "block", fontSize: "12px", fontWeight: "bold", marginBottom: "4px" }}>Year</label>
+                  <label style={{ display: "block", fontSize: "12px", fontWeight: "bold", marginBottom: "4px" }}>Publish Date (Calendar)</label>
                   <input
-                    type="number"
-                    value={editingEssay?.year || new Date().getFullYear()}
-                    onChange={(e) => setEditingEssay({ ...editingEssay, year: Number(e.target.value) })}
-                    style={{ width: "100%", padding: "10px", border: "1px solid var(--line)", borderRadius: "4px" }}
+                    type="date"
+                    value={formatDatePickerValue(editingEssay?.month, editingEssay?.year)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      const pickedYear = Number(val.split("-")[0]) || new Date().getFullYear();
+                      const formattedDisplay = formatCleanEssayDateFromIso(val);
+                      const parsed = parseFlexibleDate(val);
+                      setEditingEssay({
+                        ...editingEssay,
+                        year: pickedYear,
+                        month: formattedDisplay,
+                        publishedAt: parsed ? parsed.toISOString() : editingEssay?.publishedAt,
+                      });
+                    }}
+                    style={{ width: "100%", padding: "9px 10px", border: "1px solid var(--line)", borderRadius: "4px" }}
                   />
                 </div>
                 <div>
-                  <label style={{ display: "block", fontSize: "12px", fontWeight: "bold", marginBottom: "4px" }}>Month/Date</label>
+                  <label style={{ display: "block", fontSize: "12px", fontWeight: "bold", marginBottom: "4px" }}>Display Date Text</label>
                   <input
                     type="text"
                     value={editingEssay?.month || ""}
-                    onChange={(e) => setEditingEssay({ ...editingEssay, month: e.target.value })}
-                    placeholder="July 2026"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const yearMatch = val.match(/\b(19\d{2}|20\d{2})\b/);
+                      setEditingEssay({
+                        ...editingEssay,
+                        month: val,
+                        year: yearMatch ? Number(yearMatch[1]) : (editingEssay?.year || new Date().getFullYear()),
+                      });
+                    }}
+                    placeholder="10 December 2026"
                     style={{ width: "100%", padding: "10px", border: "1px solid var(--line)", borderRadius: "4px" }}
                   />
                 </div>

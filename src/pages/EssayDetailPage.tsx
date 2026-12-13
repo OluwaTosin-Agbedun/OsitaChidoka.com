@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { getCMSData, incrementViewCount } from "../lib/cms-store";
+import { getCMSData, incrementViewCount, hasCMSEssaysLoaded, initCMSStore } from "../lib/cms-store";
 import { Essay } from "../lib/essays";
 import { EssayReader } from "../components/EssayReader";
 import { SEOHead } from "../components/SEOHead";
@@ -15,12 +15,18 @@ export function EssayDetailPage() {
   const currentSlug = pathSlug || querySlug || "";
 
   const [essays, setEssays] = useState<Essay[]>(() => getCMSData().essays);
+  const [essaysLoaded, setEssaysLoaded] = useState<boolean>(() => hasCMSEssaysLoaded());
 
   useEffect(() => {
     const handleUpdate = () => {
       setEssays(getCMSData().essays);
+      setEssaysLoaded(hasCMSEssaysLoaded());
     };
     window.addEventListener("osita_cms_updated", handleUpdate);
+    initCMSStore().finally(() => {
+      setEssays(getCMSData().essays);
+      setEssaysLoaded(true);
+    });
     return () => window.removeEventListener("osita_cms_updated", handleUpdate);
   }, []);
 
@@ -54,6 +60,16 @@ export function EssayDetailPage() {
   }, [essay?.slug]);
 
   if (!essay) {
+    if (!essaysLoaded) {
+      return (
+        <main style={{ paddingBlock: "120px", background: "#08090d", minHeight: "100vh", color: "#fff", textAlign: "center" }}>
+          <div className="wrap">
+            <p className="eyebrow" style={{ color: "var(--gold)", marginBottom: "12px" }}>THE CANON</p>
+            <p style={{ color: "#cbd5e1", fontSize: "16px" }}>Loading essay...</p>
+          </div>
+        </main>
+      );
+    }
     if (!currentSlug && essays.length === 0) {
       return (
         <main className="wrap" style={{ paddingBlock: "100px", textAlign: "center" }}>

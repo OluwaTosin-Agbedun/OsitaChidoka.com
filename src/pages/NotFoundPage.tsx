@@ -22,7 +22,7 @@ export function NotFoundPage({ message = "The page you are looking for does not 
         <Link to="/" className="gold-button">
           ← Return to Homepage
         </Link>
-        <Link to="/essays" className="outline-button">
+        <Link to="/collections" className="outline-button">
           Explore Essays
         </Link>
         <Link to="/insights" className="outline-button">
